@@ -1,0 +1,41 @@
+import type { ExpoConfig } from 'expo/config'
+
+// Google iOS OAuth client id (from Firebase's GoogleService-Info.plist, CLIENT_ID). Its reversed form is the
+// URL scheme Google redirects back to after sign-in.
+const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? ''
+const iosUrlScheme = iosClientId
+  ? iosClientId.split('.').reverse().join('.')
+  : 'com.googleusercontent.apps.PLACEHOLDER'
+
+const config: ExpoConfig = {
+  name: 'ZuuPanel',
+  slug: 'zuupanel',
+  version: '1.0.0',
+  orientation: 'default',
+  icon: './assets/icon.png',
+  userInterfaceStyle: 'automatic',
+  scheme: 'zuupanel',
+  ios: {
+    bundleIdentifier: 'com.zuulab.panel',
+    supportsTablet: true,
+    infoPlist: {
+      ITSAppUsesNonExemptEncryption: false,
+      NSFaceIDUsageDescription: 'Yönetim paneline hızlı ve güvenli giriş için Face ID kullanılır.',
+    },
+  },
+  plugins: [
+    ['@react-native-google-signin/google-signin', { iosUrlScheme }],
+    'expo-secure-store',
+    'expo-sharing',
+    'expo-web-browser',
+    'expo-local-authentication',
+  ],
+  extra: {
+    panelUrl: process.env.EXPO_PUBLIC_PANEL_URL ?? 'https://dashboard.zuulab.com',
+    googleWebClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
+    googleIosClientId: iosClientId,
+    eas: { projectId: process.env.EAS_PROJECT_ID ?? '' },
+  },
+}
+
+export default config

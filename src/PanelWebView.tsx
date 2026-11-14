@@ -1,0 +1,163 @@
+import { forwardRef, type ComponentType, type RefAttributes, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Text, View, Pressable, useColorScheme } from 'react-native'
+import { WebView, type WebViewMessageEvent } from 'react-native-webview'
+import { PANEL_HOST, PANEL_URL } from './config'
+import { getFreshToken } from './auth'
+import { downloadAndShare, isFileUrl } from './download'
+
+export type PanelHandle = { reload: () => void }
+
+/** Runs inside the page: asks the shop for the session cookie with the Google identity of this device. */
+function syncScript(token: string): string {
+  return `(function(){
+    fetch('/api/auth/sync',{method:'POST',headers:{'Authorization':'Bearer ${token}','Content-Type':'application/json'},body:'{}',credentials:'include'})
+      .then(function(r){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:r.ok}))})
+      .catch(function(){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:false}))});
+  })();true;`
+}
+
+const PANEL_ORIGIN_RE = new RegExp(`^https?://${PANEL_HOST.replace(/\./g, '\.')}(/|$)`)
+
+// The package's typings intersect the iOS, Android and Windows props, which turns some of them into `never`.
+const Web = WebView as unknown as ComponentType<Record<string, any> & RefAttributes<WebView>>
+
+type Props ={ onSessionLost: () => void }
+
+const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSessionLost }, ref) {
+  const web = useRef<WebView>(null)
+  const [synced, setSynced] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const scheme = useColorScheme()
+  const bg = scheme === 'dark' ? '#0b0b0c' : '#ffffff'
+
+  const sync = useCallback(async () => {
+    const token = await getFreshToken()
+    if (!token) return onSessionLost()
+    web.current?.injectJavaScript(syncScript(token))
+  }, [onSessionLost])
+
+  useImperativeHandle(ref, () => ({ reload: () => web.current?.reload() }), [])
+
+  // Coming back to the app: the 7-day cookie is renewed, so the panel never logs out while the app is in use
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && synced) void sync()
+    })
+    return () => sub.remove()
+  }, [sync, synced])
+
+  const share = useCallback(async (url: string) => {
+    try {
+      await downloadAndShare(url)
+    } catch {
+      Alert.alert('Dosya alınamadı', 'Dosya indirilemedi. Bağlantınızı kontrol edip tekrar deneyin.')
+    }
+  }, [])
+
+  const onMessage = useCallback(
+    (e: WebViewMessageEvent) => {
+      try {
+        const msg = JSON.parse(e.nativeEvent.data) as { type: string; ok?: boolean }
+        if (msg.type === 'sync') {
+          if (msg.ok) {
+            setSynced(true)
+            // first sync: reload so the panel starts with the cookie in place
+            if (!synced) web.current?.reload()
+          } else {
+            onSessionLost()
+          }
+        }
+      } catch {}
+    },
+    [onSessionLost, synced],
+  )
+
+  const handleRequest = useCallback(
+    (req: { url: string; isTopFrame?: boolean }) => {
+      const { url } = req
+      if (url.startsWith('about:') || url.startsWith('blob:') || url.startsWith('data:')) return true
+      if (PANEL_ORIGIN_RE.test(url)) {
+        if (isFileUrl(url, PANEL_HOST) && req.isTopFrame !== false) {
+          void share(url)
+          return false
+        }
+        return true
+      }
+      // Google / Firebase sign-in frames inside the panel's own login window
+      if (/^https:\/\/([a-z0-9-]+\.)*(google|gstatic|firebaseapp|googleapis)\.com\//.test(url)) return true
+      // everything else (carrier tracking pages, mailto:, tel:, other sites) opens outside the app
+      void Linking.openURL(url).catch(() => {})
+      return false
+    },
+    [share],
+  )
+
+  if (failed) {
+    return (
+      <View style={[styles.center, { backgroundColor: bg }]}>
+        <Text style={[styles.title, { color: scheme === 'dark' ? '#fff' : '#111' }]}>Bağlanılamadı</Text>
+        <Text style={styles.sub}>İnternet bağlantınızı kontrol edin.</Text>
+        <Pressable
+          style={styles.btn}
+          onPress={() => {
+            setFailed(false)
+            web.current?.reload()
+          }}
+        >
+          <Text style={styles.btnText}>Tekrar dene</Text>
+        </Pressable>
+      </View>
+    )
+  }
+
+  return (
+    <Web
+      ref={web}
+      source={{ uri: PANEL_URL }}
+      style={{ flex: 1, backgroundColor: bg }}
+      containerStyle={{ backgroundColor: bg }}
+      originWhitelist={['*']}
+      sharedCookiesEnabled
+      thirdPartyCookiesEnabled
+      pullToRefreshEnabled
+      allowsBackForwardNavigationGestures
+      allowsInlineMediaPlayback
+      applicationNameForUserAgent="ZuuPanelApp/1.0"
+      // the panel draws edge to edge; the app keeps the status bar / home indicator areas clear itself
+      contentInsetAdjustmentBehavior="never"
+      onLoadEnd={() => {
+        if (!synced) void sync()
+      }}
+      onError={() => setFailed(true)}
+      onHttpError={(e: { nativeEvent: { statusCode: number; url: string } }) => {
+        if (e.nativeEvent.statusCode >= 500 && e.nativeEvent.url === `${PANEL_URL}/`) setFailed(true)
+      }}
+      onContentProcessDidTerminate={() => web.current?.reload()}
+      onMessage={onMessage}
+      onShouldStartLoadWithRequest={handleRequest}
+      onOpenWindow={(e: { nativeEvent: { targetUrl: string } }) => {
+        const url = e.nativeEvent.targetUrl
+        if (isFileUrl(url, PANEL_HOST)) void share(url)
+        else if (PANEL_ORIGIN_RE.test(url)) web.current?.injectJavaScript(`location.href=${JSON.stringify(url)};true;`)
+        else void Linking.openURL(url).catch(() => {})
+      }}
+      onFileDownload={(e: { nativeEvent: { downloadUrl: string } }) => void share(e.nativeEvent.downloadUrl)}
+      startInLoadingState
+      renderLoading={() => (
+        <View style={[styles.center, StyleSheet.absoluteFill, { backgroundColor: bg }]}>
+          <ActivityIndicator size="large" />
+        </View>
+      )}
+    />
+  )
+})
+
+export default PanelWebView
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  title: { fontSize: 20, fontWeight: '700', marginBottom: 8 },
+  sub: { fontSize: 15, color: '#888', marginBottom: 20, textAlign: 'center' },
+  btn: { backgroundColor: '#111', paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 },
+  btnText: { color: '#fff', fontWeight: '600', fontSize: 15 },
+})
