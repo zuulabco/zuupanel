@@ -5,7 +5,7 @@ import { PANEL_HOST, PANEL_URL } from './config'
 import { getFreshToken } from './auth'
 import { downloadAndShare, isFileUrl } from './download'
 
-export type PanelHandle = { reload: () => void }
+export type PanelHandle = { reload: () => void; navigate: (path: string) => void }
 
 /** Runs inside the page: asks the shop for the session cookie with the Google identity of this device. */
 function syncScript(token: string): string {
@@ -16,14 +16,17 @@ function syncScript(token: string): string {
   })();true;`
 }
 
-const PANEL_ORIGIN_RE = new RegExp(`^https?://${PANEL_HOST.replace(/\./g, '\.')}(/|$)`)
+/** Tells the app when the panel's own "Çıkış" button signs out, so the app signs out too instead of logging straight back in. */
+const LOGOUT_HOOK = `(function(){var f=window.fetch;window.fetch=function(u){try{var s=typeof u==='string'?u:(u&&u.url)||'';if(s.indexOf('/api/auth/logout')>-1)window.ReactNativeWebView.postMessage(JSON.stringify({type:'logout'}))}catch(e){}return f.apply(this,arguments)}})();true;`
+
+const PANEL_ORIGIN_RE = new RegExp(`^https?://${PANEL_HOST.replace(/\./g, '\\.')}(/|$)`)
 
 // The package's typings intersect the iOS, Android and Windows props, which turns some of them into `never`.
 const Web = WebView as unknown as ComponentType<Record<string, any> & RefAttributes<WebView>>
 
-type Props ={ onSessionLost: () => void }
+type Props = { onSessionLost: (reason?: 'logout') => void; initialPath?: string | null }
 
-const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSessionLost }, ref) {
+const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSessionLost, initialPath }, ref) {
   const web = useRef<WebView>(null)
   const [synced, setSynced] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -36,7 +39,14 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
     web.current?.injectJavaScript(syncScript(token))
   }, [onSessionLost])
 
-  useImperativeHandle(ref, () => ({ reload: () => web.current?.reload() }), [])
+  useImperativeHandle(
+    ref,
+    () => ({
+      reload: () => web.current?.reload(),
+      navigate: (path: string) => web.current?.injectJavaScript(`location.href=${JSON.stringify(path)};true;`),
+    }),
+    [],
+  )
 
   // Coming back to the app: the 7-day cookie is renewed, so the panel never logs out while the app is in use
   useEffect(() => {
@@ -58,6 +68,7 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
     (e: WebViewMessageEvent) => {
       try {
         const msg = JSON.parse(e.nativeEvent.data) as { type: string; ok?: boolean }
+        if (msg.type === 'logout') return onSessionLost('logout')
         if (msg.type === 'sync') {
           if (msg.ok) {
             setSynced(true)
@@ -113,7 +124,8 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   return (
     <Web
       ref={web}
-      source={{ uri: PANEL_URL }}
+      injectedJavaScriptBeforeContentLoaded={LOGOUT_HOOK}
+      source={{ uri: PANEL_URL + (initialPath ?? '') }}
       style={{ flex: 1, backgroundColor: bg }}
       containerStyle={{ backgroundColor: bg }}
       originWhitelist={['*']}

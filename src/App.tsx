@@ -5,6 +5,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import * as LocalAuthentication from 'expo-local-authentication'
 import { restoreSession, signInWithGoogle, signOut, type PanelUser } from './auth'
 import PanelWebView, { type PanelHandle } from './PanelWebView'
+import { Notifications, hrefOf, registerForPush, unregisterPush } from './push'
 
 type State =
   | { kind: 'loading' }
@@ -28,10 +29,28 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const panel = useRef<PanelHandle>(null)
   const backgroundedAt = useRef<number | null>(null)
+  // Page to open first (the app was started by tapping a notification)
+  const [startPath, setStartPath] = useState<string | null>(null)
+
+  // Notification tapped while the app is open or in the background
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+      const href = hrefOf(r)
+      if (href) panel.current?.navigate(href)
+    })
+    return () => sub.remove()
+  }, [])
+
+  // Signed in: register this phone for new-order notifications (once per session)
+  const isReady = state.kind === 'ready'
+  useEffect(() => {
+    if (isReady) void registerForPush()
+  }, [isReady])
 
   const boot = useCallback(async () => {
     setState({ kind: 'loading' })
     try {
+      setStartPath(hrefOf(await Notifications.getLastNotificationResponseAsync()))
       const user = await restoreSession()
       setState(user ? { kind: 'locked', user, attempt: 0 } : { kind: 'signedOut' })
     } catch {
@@ -81,9 +100,10 @@ export default function App() {
     }
   }
 
-  const sessionLost = useCallback(async () => {
+  const sessionLost = useCallback(async (reason?: 'logout') => {
+    await unregisterPush()
     await signOut()
-    setState({ kind: 'signedOut', error: 'Oturum sona erdi, tekrar giriş yapın.' })
+    setState(reason === 'logout' ? { kind: 'signedOut' } : { kind: 'signedOut', error: 'Oturum sona erdi, tekrar giriş yapın.' })
   }, [])
 
   const bg = dark ? '#0b0b0c' : '#ffffff'
@@ -94,7 +114,7 @@ export default function App() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={['top', 'left', 'right', 'bottom']}>
         {state.kind === 'ready' ? (
-          <PanelWebView ref={panel} onSessionLost={sessionLost} />
+          <PanelWebView ref={panel} onSessionLost={sessionLost} initialPath={startPath} />
         ) : state.kind === 'signedOut' ? (
           <View style={styles.center}>
             <Text style={[styles.brand, { color: fg }]}>ZuuPanel</Text>
@@ -114,7 +134,7 @@ export default function App() {
             >
               <Text style={[styles.btnText, { color: bg }]}>Kilidi aç</Text>
             </Pressable>
-            <Pressable onPress={() => void sessionLost()} style={{ marginTop: 22 }}>
+            <Pressable onPress={() => void sessionLost('logout')} style={{ marginTop: 22 }}>
               <Text style={styles.link}>Çıkış yap</Text>
             </Pressable>
           </View>

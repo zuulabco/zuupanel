@@ -27,5 +27,5 @@ eas submit --platform ios
 Gerekenler: Apple Developer hesabı (99 $/yıl), Firebase'de bundle id `com.zuulab.panel` olan iOS uygulaması, `.env` içindeki iki Google client id.
 
 ## Sonraki adımlar
-- Anlık bildirim (yeni sipariş vb.): sunucuda cihaz token kaydı + gönderim gerekir (`/api/admin/activity` hazır).
+- Anlık bildirim: kod hazır (uygulama token kaydeder, sunucu `/api/admin/devices` + `notifyNewOrder`). Çalışması için `eas init` ile proje id alınmalı, sunucu deploy edilmeli, Apple Developer hesabında push yetkisi (EAS otomatik kurar).
 - Uygulama adı / ikon: `app.config.ts` ve `assets/`.

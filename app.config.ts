@@ -29,6 +29,7 @@ const config: ExpoConfig = {
     'expo-sharing',
     'expo-web-browser',
     'expo-local-authentication',
+    'expo-notifications',
   ],
   extra: {
     panelUrl: process.env.EXPO_PUBLIC_PANEL_URL ?? 'https://dashboard.zuulab.com',
