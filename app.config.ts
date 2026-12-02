@@ -29,7 +29,11 @@ const config: ExpoConfig = {
     'expo-sharing',
     'expo-web-browser',
     'expo-local-authentication',
-    'expo-notifications',
+    // Custom push sounds: the server picks one by file name (order.wav, delivered.wav, return.wav)
+    [
+      'expo-notifications',
+      { sounds: ['./assets/sounds/order.wav', './assets/sounds/delivered.wav', './assets/sounds/return.wav'] },
+    ],
   ],
   extra: {
     panelUrl: process.env.EXPO_PUBLIC_PANEL_URL ?? 'https://dashboard.zuulab.com',
