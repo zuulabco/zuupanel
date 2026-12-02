@@ -10,6 +10,7 @@ const iosUrlScheme = iosClientId
 const config: ExpoConfig = {
   name: 'ZuuPanel',
   slug: 'zuupanel',
+  owner: 'zuulab',
   version: '1.0.0',
   orientation: 'default',
   icon: './assets/icon.png',
@@ -39,7 +40,7 @@ const config: ExpoConfig = {
     panelUrl: process.env.EXPO_PUBLIC_PANEL_URL ?? 'https://dashboard.zuulab.com',
     googleWebClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
     googleIosClientId: iosClientId,
-    eas: { projectId: process.env.EAS_PROJECT_ID ?? '' },
+    eas: { projectId: 'f4ae98a3-f768-4c73-96c7-29d51235db78' },
   },
 }
 
