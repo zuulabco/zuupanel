@@ -14,14 +14,34 @@ export type PanelUser = { email: string; name: string | null; role: string }
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN']
 
+/** The server (or Firebase) said this identity is not allowed: the only case that may sign the person out. */
+export class AuthRejected extends Error {}
+
+/** Firebase errors that mean the identity itself is gone, as opposed to a network or timing problem. */
+const DEAD_IDENTITY_CODES = ['auth/user-token-expired', 'auth/user-disabled', 'auth/user-not-found', 'auth/invalid-user-token']
+
 /** Asks the shop's server who this Firebase identity is. Only admins may use the app. */
 async function verifyAdmin(idToken: string): Promise<PanelUser> {
-  const res = await fetch(`${PANEL_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${idToken}` } })
-  if (!res.ok) throw new Error('Sunucu oturumu doğrulayamadı. İnternet bağlantınızı kontrol edin.')
+  // The first request after a quiet period can hit a sleeping server or database and fail
+  // with a 5xx; it works a moment later. Retry those instead of showing an error.
+  let res: Response | null = null
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      res = await fetch(`${PANEL_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${idToken}` } })
+      if (res.ok || res.status === 401 || res.status === 403) break
+    } catch {
+      res = null // no network for a moment
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)))
+  }
+  if (!res) throw new Error('Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.')
+  if (res.status === 401 || res.status === 403) throw new AuthRejected('Sunucu bu oturumu kabul etmedi.')
+  // 5xx, 429 and the like are temporary: never a reason to sign out
+  if (!res.ok) throw new Error('Sunucu şu an yanıt veremiyor. Biraz sonra tekrar deneyin.')
   const data = (await res.json()) as { user?: PanelUser }
   const user = data.user
   if (!user || !ADMIN_ROLES.includes(user.role)) {
-    throw new Error('Bu Google hesabının yönetim paneline erişim yetkisi yok.')
+    throw new AuthRejected('Bu Google hesabının yönetim paneline erişim yetkisi yok.')
   }
   return user
 }
@@ -51,10 +71,14 @@ export async function restoreSession(): Promise<PanelUser | null> {
   try {
     return await verifyAdmin(await current.getIdToken())
   } catch (err) {
-    // Offline is not "signed out": keep the identity and let the caller show a retry
-    if (err instanceof TypeError) throw err
-    await signOut()
-    return null
+    // Only an explicit "no" signs the person out. Offline, server hiccups and token refresh
+    // trouble keep the identity so the caller can retry.
+    const code = (err as { code?: string } | null)?.code
+    if (err instanceof AuthRejected || (code && DEAD_IDENTITY_CODES.includes(code))) {
+      await signOut()
+      return null
+    }
+    throw err
   }
 }
 

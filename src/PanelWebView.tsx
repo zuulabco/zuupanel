@@ -11,8 +11,8 @@ export type PanelHandle = { reload: () => void; navigate: (path: string) => void
 function syncScript(token: string): string {
   return `(function(){
     fetch('/api/auth/sync',{method:'POST',headers:{'Authorization':'Bearer ${token}','Content-Type':'application/json'},body:'{}',credentials:'include'})
-      .then(function(r){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:r.ok}))})
-      .catch(function(){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:false}))});
+      .then(function(r){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:r.ok,status:r.status}))})
+      .catch(function(){window.ReactNativeWebView.postMessage(JSON.stringify({type:'sync',ok:false,status:0}))});
   })();true;`
 }
 
@@ -33,8 +33,15 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   const scheme = useColorScheme()
   const bg = scheme === 'dark' ? '#0b0b0c' : '#ffffff'
 
+  const syncRetries = useRef(0)
+
   const sync = useCallback(async () => {
-    const token = await getFreshToken()
+    let token: string | null
+    try {
+      token = await getFreshToken()
+    } catch {
+      return // token refresh needs the network: try again on the next sync, stay signed in
+    }
     if (!token) return onSessionLost()
     web.current?.injectJavaScript(syncScript(token))
   }, [onSessionLost])
@@ -51,10 +58,10 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   // Coming back to the app: the 7-day cookie is renewed, so the panel never logs out while the app is in use
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active' && synced) void sync()
+      if (s === 'active') void sync()
     })
     return () => sub.remove()
-  }, [sync, synced])
+  }, [sync])
 
   const share = useCallback(async (url: string) => {
     try {
@@ -67,20 +74,26 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
       try {
-        const msg = JSON.parse(e.nativeEvent.data) as { type: string; ok?: boolean }
+        const msg = JSON.parse(e.nativeEvent.data) as { type: string; ok?: boolean; status?: number }
         if (msg.type === 'logout') return onSessionLost('logout')
         if (msg.type === 'sync') {
           if (msg.ok) {
+            syncRetries.current = 0
             setSynced(true)
             // first sync: reload so the panel starts with the cookie in place
             if (!synced) web.current?.reload()
-          } else {
+          } else if (msg.status === 401 || msg.status === 403) {
+            // the server explicitly refused this identity: the only reason to sign out
             onSessionLost()
+          } else if (syncRetries.current < 4) {
+            // no network yet after coming back, a 429 or a 5xx: stay signed in and try again shortly
+            syncRetries.current += 1
+            setTimeout(() => void sync(), 2500 * syncRetries.current)
           }
         }
       } catch {}
     },
-    [onSessionLost, synced],
+    [onSessionLost, synced, sync],
   )
 
   const handleRequest = useCallback(

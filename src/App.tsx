@@ -51,11 +51,19 @@ export default function App() {
     setState({ kind: 'loading' })
     try {
       setStartPath(hrefOf(await Notifications.getLastNotificationResponseAsync()))
-      const user = await restoreSession()
-      setState(user ? { kind: 'locked', user, attempt: 0 } : { kind: 'signedOut' })
-    } catch {
-      setState({ kind: 'signedOut', error: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.' })
+    } catch {}
+    // A slow network or a server hiccup right at launch must not look like "signed out":
+    // try a few times before giving up (the Google identity stays on the phone either way).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const user = await restoreSession()
+        setState(user ? { kind: 'locked', user, attempt: 0 } : { kind: 'signedOut' })
+        return
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)))
+      }
     }
+    setState({ kind: 'signedOut', error: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.' })
   }, [])
 
   useEffect(() => {
