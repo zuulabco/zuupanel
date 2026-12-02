@@ -16,12 +16,20 @@ function syncScript(token: string): string {
   })();true;`
 }
 
-/** Tells the app when the panel's own "Çıkış" button signs out, so the app signs out too instead of logging straight back in. */
 /**
- * App-only page setup: run edge to edge (viewport-fit=cover) and mark the page as "in the app", so the panel's
- * own styles (html.zuu-app) can keep clear of the notch and home indicator. The public website is not affected.
+ * App-only page setup, injected by the app into the panel page (the public website and browsers never get it):
+ * run edge to edge (viewport-fit=cover) and keep the floating top bar clear of the notch / status bar and the
+ * page clear of the side notch in landscape. The bottom bar already adds the home-indicator space itself.
+ * The panel's CSS-module class names carry a build hash in front ("_4WpgRW_topbar"), so the top bar is matched by its ending.
  */
-const APP_CHROME = `(function(){function go(){document.documentElement.classList.add('zuu-app');var m=document.querySelector('meta[name=viewport]');if(m&&m.content.indexOf('viewport-fit')<0)m.content=m.content+',viewport-fit=cover'}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();`
+const APP_CHROME = `(function(){function go(){
+var m=document.querySelector('meta[name=viewport]');if(m&&m.content.indexOf('viewport-fit')<0)m.content=m.content+',viewport-fit=cover';
+var s=document.createElement('style');
+s.textContent='html{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}@media (max-width:1024px){[class$="_topbar"],[class*="_topbar "]{margin-top:calc(10px + env(safe-area-inset-top,0px))!important;top:calc(10px + env(safe-area-inset-top,0px))!important}}';
+document.head.appendChild(s)}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();`
+
+/** Tells the app when the panel's own "Çıkış" button signs out, so the app signs out too instead of logging straight back in. */
 
 const LOGOUT_HOOK = APP_CHROME + `(function(){var f=window.fetch;window.fetch=function(u){try{var s=typeof u==='string'?u:(u&&u.url)||'';if(s.indexOf('/api/auth/logout')>-1)window.ReactNativeWebView.postMessage(JSON.stringify({type:'logout'}))}catch(e){}return f.apply(this,arguments)}})();true;`
 
