@@ -119,8 +119,12 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style={dark ? 'light' : 'dark'} />
-      <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={['top', 'left', 'right', 'bottom']}>
+      {/* The panel is light-only and runs edge to edge: dark status bar text whatever the phone's theme */}
+      <StatusBar style={isReady || !dark ? 'dark' : 'light'} />
+      <SafeAreaView
+        style={{ flex: 1, backgroundColor: isReady ? '#f4f7fb' : bg }}
+        edges={isReady ? [] : ['top', 'left', 'right', 'bottom']}
+      >
         {state.kind === 'ready' ? (
           <PanelWebView ref={panel} onSessionLost={sessionLost} initialPath={startPath} />
         ) : state.kind === 'signedOut' ? (

@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentType, type RefAttributes, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Text, View, Pressable, useColorScheme } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Text, View, Pressable } from 'react-native'
 import { WebView, type WebViewMessageEvent } from 'react-native-webview'
 import { PANEL_HOST, PANEL_URL } from './config'
 import { getFreshToken } from './auth'
@@ -17,7 +17,13 @@ function syncScript(token: string): string {
 }
 
 /** Tells the app when the panel's own "Çıkış" button signs out, so the app signs out too instead of logging straight back in. */
-const LOGOUT_HOOK = `(function(){var f=window.fetch;window.fetch=function(u){try{var s=typeof u==='string'?u:(u&&u.url)||'';if(s.indexOf('/api/auth/logout')>-1)window.ReactNativeWebView.postMessage(JSON.stringify({type:'logout'}))}catch(e){}return f.apply(this,arguments)}})();true;`
+/**
+ * App-only page setup: run edge to edge (viewport-fit=cover) and mark the page as "in the app", so the panel's
+ * own styles (html.zuu-app) can keep clear of the notch and home indicator. The public website is not affected.
+ */
+const APP_CHROME = `(function(){function go(){document.documentElement.classList.add('zuu-app');var m=document.querySelector('meta[name=viewport]');if(m&&m.content.indexOf('viewport-fit')<0)m.content=m.content+',viewport-fit=cover'}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go()})();`
+
+const LOGOUT_HOOK = APP_CHROME + `(function(){var f=window.fetch;window.fetch=function(u){try{var s=typeof u==='string'?u:(u&&u.url)||'';if(s.indexOf('/api/auth/logout')>-1)window.ReactNativeWebView.postMessage(JSON.stringify({type:'logout'}))}catch(e){}return f.apply(this,arguments)}})();true;`
 
 const PANEL_ORIGIN_RE = new RegExp(`^https?://${PANEL_HOST.replace(/\./g, '\\.')}(/|$)`)
 
@@ -30,8 +36,8 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   const web = useRef<WebView>(null)
   const [synced, setSynced] = useState(false)
   const [failed, setFailed] = useState(false)
-  const scheme = useColorScheme()
-  const bg = scheme === 'dark' ? '#0b0b0c' : '#ffffff'
+  // The panel has one (light) look, so the area behind it is always its own page colour
+  const bg = '#f4f7fb'
 
   const syncRetries = useRef(0)
 
@@ -119,7 +125,7 @@ const PanelWebView = forwardRef<PanelHandle, Props>(function PanelWebView({ onSe
   if (failed) {
     return (
       <View style={[styles.center, { backgroundColor: bg }]}>
-        <Text style={[styles.title, { color: scheme === 'dark' ? '#fff' : '#111' }]}>Bağlanılamadı</Text>
+        <Text style={[styles.title, { color: '#111' }]}>Bağlanılamadı</Text>
         <Text style={styles.sub}>İnternet bağlantınızı kontrol edin.</Text>
         <Pressable
           style={styles.btn}
