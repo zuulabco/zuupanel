@@ -3,6 +3,7 @@ import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View, useColo
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import * as LocalAuthentication from 'expo-local-authentication'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { restoreSession, signInWithGoogle, signOut, type PanelUser } from './auth'
 import PanelWebView, { type PanelHandle } from './PanelWebView'
 import { Notifications, hrefOf, registerForPush, unregisterPush } from './push'
@@ -21,7 +22,24 @@ async function unlock(): Promise<boolean> {
   return r.success
 }
 
-const LOCK_AFTER_MS = 2 * 60 * 1000
+/**
+ * Face ID is asked only after the app has gone unused this long, also across a full close and reopen,
+ * so opening the app (or tapping a notification) within a working session goes straight to the panel.
+ */
+const LOCK_AFTER_MS = 30 * 60 * 1000
+const LAST_ACTIVE_KEY = 'zuupanel.lastActiveAt'
+
+function rememberActive(): void {
+  AsyncStorage.setItem(LAST_ACTIVE_KEY, String(Date.now())).catch(() => {})
+}
+
+async function wasActiveRecently(): Promise<boolean> {
+  const value = Number(await AsyncStorage.getItem(LAST_ACTIVE_KEY).catch(() => null))
+  return Number.isFinite(value) && value > 0 && Date.now() - value < LOCK_AFTER_MS
+}
+
+/** The push registration is refreshed on return to the app, at most this often (the server keeps one entry per phone). */
+const PUSH_REFRESH_MS = 30 * 60 * 1000
 
 export default function App() {
   const dark = useColorScheme() === 'dark'
@@ -41,10 +59,14 @@ export default function App() {
     return () => sub.remove()
   }, [])
 
-  // Signed in: register this phone for new-order notifications (once per session)
+  // Signed in: register this phone for notifications, and note that the app is in use
   const isReady = state.kind === 'ready'
+  const pushRegisteredAt = useRef(0)
   useEffect(() => {
-    if (isReady) void registerForPush()
+    if (!isReady) return
+    rememberActive()
+    pushRegisteredAt.current = Date.now()
+    void registerForPush()
   }, [isReady])
 
   const boot = useCallback(async () => {
@@ -57,7 +79,9 @@ export default function App() {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const user = await restoreSession()
-        setState(user ? { kind: 'locked', user, attempt: 0 } : { kind: 'signedOut' })
+        if (!user) setState({ kind: 'signedOut' })
+        else if (await wasActiveRecently()) setState({ kind: 'ready', user })
+        else setState({ kind: 'locked', user, attempt: 0 })
         return
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)))
@@ -84,13 +108,30 @@ export default function App() {
     }
   }, [lockedUser, lockedAttempt])
 
-  // away for a couple of minutes -> Face ID again
+  // Leaving the app: remember when. Coming back after a long time: Face ID again.
+  // Coming back signed in: refresh the push registration now and then, so one failed attempt heals itself.
+  const stateRef = useRef(state)
+  stateRef.current = state
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'background') backgroundedAt.current = Date.now()
-      if (s === 'active' && backgroundedAt.current && Date.now() - backgroundedAt.current > LOCK_AFTER_MS) {
-        backgroundedAt.current = null
-        setState((cur) => (cur.kind === 'ready' ? { kind: 'locked', user: cur.user, attempt: 0 } : cur))
+      const cur = stateRef.current
+      if (s === 'background') {
+        backgroundedAt.current = Date.now()
+        if (cur.kind === 'ready') rememberActive()
+        return
+      }
+      if (s !== 'active') return
+      const awayTooLong = backgroundedAt.current !== null && Date.now() - backgroundedAt.current > LOCK_AFTER_MS
+      backgroundedAt.current = null
+      if (cur.kind !== 'ready') return
+      if (awayTooLong) {
+        setState({ kind: 'locked', user: cur.user, attempt: 0 })
+        return
+      }
+      rememberActive()
+      if (Date.now() - pushRegisteredAt.current > PUSH_REFRESH_MS) {
+        pushRegisteredAt.current = Date.now()
+        void registerForPush()
       }
     })
     return () => sub.remove()

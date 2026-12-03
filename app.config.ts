@@ -7,6 +7,12 @@ const iosUrlScheme = iosClientId
   ? iosClientId.split('.').reverse().join('.')
   : 'com.googleusercontent.apps.PLACEHOLDER'
 
+// Apple push environment. TestFlight / App Store builds must use "production", or every push is silently
+// dropped, so that is the default (the EAS build profile is not always visible while the config is read).
+// Only a development build signed for one's own phone needs "development": EAS's development profile,
+// or a local `ZUUPANEL_DEV_PUSH=1 npx expo run:ios --device` build.
+const isStoreBuild = process.env.EAS_BUILD_PROFILE !== 'development' && process.env.ZUUPANEL_DEV_PUSH !== '1'
+
 const config: ExpoConfig = {
   name: 'ZuuPanel',
   slug: 'zuupanel',
@@ -30,10 +36,19 @@ const config: ExpoConfig = {
     'expo-sharing',
     'expo-web-browser',
     'expo-local-authentication',
-    // Custom push sounds: the server picks one by file name (order.wav, delivered.wav, return.wav)
+    // Custom push sounds: the server picks one by file name (order / delivered / return / cancel .wav).
+    // mode: see isStoreBuild above.
     [
       'expo-notifications',
-      { sounds: ['./assets/sounds/order.wav', './assets/sounds/delivered.wav', './assets/sounds/return.wav'] },
+      {
+        mode: isStoreBuild ? 'production' : 'development',
+        sounds: [
+          './assets/sounds/order.wav',
+          './assets/sounds/delivered.wav',
+          './assets/sounds/return.wav',
+          './assets/sounds/cancel.wav',
+        ],
+      },
     ],
   ],
   extra: {
